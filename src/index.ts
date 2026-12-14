@@ -6,7 +6,7 @@ import OAuthProvider from "@cloudflare/workers-oauth-provider";
 const BASE = "https://intervals.icu/api/v1";
 
 export class MyMCP extends McpAgent {
-  server = new McpServer({ name: "Intervals.icu", version: "1.0.0" });
+  server = new McpServer({ name: "Intervals.icu", version: "1.1.0" });
 
   private authHeader() {
     return `Basic ${btoa(`API_KEY:${this.env.INTERVALS_API_KEY}`)}`;
@@ -107,6 +107,52 @@ export class MyMCP extends McpAgent {
       async ({ eventId }) => {
         const data = await this.icu(`/athlete/${athlete}/events/${eventId}`, { method: "DELETE" });
         return { content: [{ type: "text", text: JSON.stringify(data) }] };
+      },
+    );
+
+    this.server.tool(
+      "getActivityIntervals",
+      {
+        activityId: z.string().describe("Activity ID from getRecentActivities, e.g. i222561717"),
+      },
+      async ({ activityId }) => {
+        const data = await this.icu(`/activity/${encodeURIComponent(activityId)}/intervals`);
+        return { content: [{ type: "text", text: JSON.stringify(data) }] };
+      },
+    );
+
+    this.server.tool(
+      "getActivityStreams",
+      {
+        activityId: z.string().describe("Activity ID from getRecentActivities, e.g. i222561717"),
+        types: z
+          .string()
+          .optional()
+          .describe(
+            "Comma-separated stream types, default 'time,heartrate,velocity_smooth,altitude,cadence,distance'",
+          ),
+        maxPoints: z
+          .number()
+          .optional()
+          .describe("Downsample each stream to at most this many points, default 2000; 0 returns full resolution"),
+      },
+      async ({ activityId, types = "time,heartrate,velocity_smooth,altitude,cadence,distance", maxPoints = 2000 }) => {
+        const data: any = await this.icu(
+          `/activity/${encodeURIComponent(activityId)}/streams?types=${encodeURIComponent(types)}`,
+        );
+        const streams: any[] = Array.isArray(data) ? data : (data?.streams ?? []);
+        if (maxPoints > 0) {
+          const longest = Math.max(0, ...streams.map((s) => (Array.isArray(s?.data) ? s.data.length : 0)));
+          if (longest > maxPoints) {
+            const stride = Math.ceil(longest / maxPoints);
+            for (const s of streams) {
+              if (Array.isArray(s?.data)) {
+                s.data = s.data.filter((_: unknown, i: number) => i % stride === 0);
+              }
+            }
+          }
+        }
+        return { content: [{ type: "text", text: JSON.stringify(streams) }] };
       },
     );
   }
